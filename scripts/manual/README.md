@@ -10,10 +10,12 @@ DOCUMENTATION, VERIFICATION and SECURITY remain the policy authorities.
 1. Implement, running focused checks as needed (the test files, lint or type
    check for what you are changing). Don't run the full final suites yourself.
 2. Finish the code and the documentation reconciliation, including the changelog.
-   The fingerprint covers every changed file, so any later edit means a new run.
-   Write validation notes in documentation without exact counts (for example
-   "web suite, lint and build pass"); the counts belong in the summary. A project
-   that requires counts in its changelog accepts one extra run after adding them.
+   The reconciliation fingerprint covers every changed file, so any later edit
+   needs a new snapshot and reconciliation. Validation evidence is keyed on the
+   validation fingerprint, which leaves out documentation (`.md`, `.rst`) that no
+   command's `paths` filter selects: editing such documentation after a passing
+   run (for example adding counts to the changelog) reuses the evidence, while
+   any other edit means a new run.
 3. Take a snapshot and write the reconciliation JSON with its fingerprint.
 4. Choose the final validation commands (see "Choosing commands" below).
 5. Run the check with `--run-validation`. This is the final comprehensive
@@ -85,9 +87,15 @@ VERIFICATION.md's risk-based scope and the project's testing instructions:
   the integration configuration the project documents (for example tests that
   need a database).
 
-A spec's `paths` filter records the command as skipped when no changed file
-matches. Record every left-out category in `validation_scope` with a specific
-reason. Example:
+A spec's `paths` filter records the command as SKIPPED when it selects no changed
+file. Patterns are fnmatch (`*` also matches `/`); a pattern starting with `!`
+excludes, and the last matching pattern decides. `["*", "!web/*", "!*.md"]` runs
+for any change outside `web/` and documentation, so a new or unclassified file
+still runs it: prefer exclusions of known-safe areas over lists of risky ones.
+A filter needs at least one selecting (non-`!`) pattern; exclusions alone
+select nothing, so the schema rejects them. A project can commit its command
+set (with filters) and name it in its own instructions. Record every left-out
+category in `validation_scope` with a specific reason. Example:
 
 ```json
 [{"name": "tests", "kind": "test", "run": "python3 -m pytest", "required": true}]
@@ -127,11 +135,17 @@ The result's `validation_run` says what happened, with `validation_run_reason`:
   an in-progress Git operation, secret-like files, incomplete documentation or
   validation applicability). No command runs; fix the issues and rerun.
 - `reused`: `--run-validation` found stored evidence for the same repository
-  root, fingerprint and exact command list, with every required command passed,
-  the same environment digest, recorded within the last hour. Nothing reruns.
+  root, validation fingerprint and exact command list, with every required
+  command passed, the same environment digest, recorded within the last hour.
+  Nothing reruns.
 - `executed`: the commands ran, because there was no stored evidence, or it
-  failed, or the repository, commands or environment changed, or it is older
-  than an hour, or `--fresh-validation` was given.
+  failed, or the code, commands or environment changed, or it is older than an
+  hour, or `--fresh-validation` was given.
+
+The validation fingerprint hashes HEAD and every changed file except
+documentation (`.md`, `.rst`) that no command's `paths` filter selects. A command
+that checks documentation, such as a Markdown linter, must name those files in
+its `paths` so that editing them reruns it.
 - `not_requested`: commands were given without `--run-validation`; stored
   evidence is only read. `not_applicable`: no commands were given.
 
@@ -141,8 +155,9 @@ Changes Git and the environment don't show, such as installing dependencies into
 an ignored directory or upgrading a tool, are not detected: add
 `--fresh-validation` after them.
 
-For documentation/analysis-only work omit `--commands`. Non-document filenames
-are conservatively treated as executable changes; for genuinely non-executable
+For documentation/analysis-only work omit `--commands`. Only `.md` and `.rst`
+files count as documentation; every other filename, `.txt` included (for example
+`requirements.txt`), is conservatively treated as an executable change; for genuinely non-executable
 changes provide `validation_not_applicable` with a specific explanation. Missing
 validation commands without an explanation block completion. Existing unrelated
 code changes can also require an explained exemption or validation.

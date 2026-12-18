@@ -144,6 +144,33 @@ def test_optional_and_path_filtered_commands(tmp_path, monkeypatch, fake_registr
     assert outcome.state["state"] == "COMPLETED"
 
 
+def test_path_filter_exclusions_last_match_decides():
+    from autobuild.validation.validation_runner import _applies, path_selected
+
+    backend = ["*", "!web/*", "!*.md", "!tests/*", "tests/test_db_*.py"]
+    assert path_selected("src/app.py", backend)
+    assert path_selected("unknown/new-file.cfg", backend)       # unclassified paths stay selected
+    assert not path_selected("web/components/Button.tsx", backend)
+    assert not path_selected("docs/guide.md", backend)
+    assert not path_selected("tests/test_api.py", backend)
+    assert path_selected("tests/test_db_store.py", backend)     # re-included after the exclusion
+    assert path_selected("web/app.tsx", ["web/*"]) and not path_selected("src/app.py", ["web/*"])
+    assert _applies({"paths": backend}, ["web/a.tsx", "README.md", "src/x.py"])
+    assert not _applies({"paths": backend}, ["web/a.tsx", "README.md"])
+    assert _applies({}, [])                                       # no filter: always applies
+
+
+def test_exclusion_only_paths_filter_is_invalid_config():
+    from jsonschema import Draft202012Validator
+    from autobuild.common.schemas import load_schema
+
+    schema = load_schema("config")
+    command = {"$defs": schema["$defs"], "$ref": "#/$defs/validation_command"}
+    spec = {"name": "t", "kind": "test", "command": ["true"]}
+    assert not list(Draft202012Validator(command).iter_errors({**spec, "paths": ["*", "!web/*"]}))
+    assert list(Draft202012Validator(command).iter_errors({**spec, "paths": ["!web/*"]}))
+
+
 def test_timeout_fails_run(tmp_path, monkeypatch, fake_registry):
     monkeypatch.setenv("FAKE_AGENT_MODE", "sleep")
     root, brief = make_project(tmp_path)

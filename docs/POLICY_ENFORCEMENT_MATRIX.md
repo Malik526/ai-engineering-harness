@@ -184,3 +184,8 @@ fresh passing evidence for the same root, fingerprint, commands and environment
 digest within an hour, and `--fresh-validation` forces a run. VERIFICATION.md and
 both adapters make this run the final manual verification. Command selection and
 proportional scope remain semantic (`validation_scope`). See the ADR 0003 addendum.
+
+2026-12-16: reuse is keyed on a validation fingerprint that leaves out documentation
+(`.md`, `.rst`) no command selects, so documentation edits need re-reconciliation but
+no new run; `.txt` is executable; `paths` accepts `!` exclusions (last match decides)
+and manual runs record unselected commands as SKIPPED. See the ADR 0003 addendum.

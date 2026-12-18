@@ -108,7 +108,7 @@ supports:
 | `timeout_seconds` | Default 1800 |
 | `required` | Default true. Only failing required commands fail the run |
 | `network` | `none` by default; `host` is an explicit, evidence-visible opt-in |
-| `paths` | fnmatch patterns. Nonmatching commands are recorded SKIPPED |
+| `paths` | fnmatch patterns (`*` also matches `/`). A `!` pattern excludes and the last matching pattern decides, so `["*", "!web/*"]` selects every path outside `web/`; at least one non-`!` pattern is required. Commands that select no changed file are recorded SKIPPED |
 
 The sandbox exposes a minimal system/runtime tool set, the snapshot, explicit
 read-only `validation.runtime_paths`, and private writable workspace/home/cache/

@@ -153,6 +153,12 @@ def test_unsafe_validation_spec_rejected(repo, tmp_path):
         check(repo, tmp_path, commands=[{**COMMANDS[0], 'name': '../escape'}], run=True)
 
 
+def test_exclusion_only_paths_filter_rejected(repo, tmp_path):
+    # ["!web/*"] alone selects nothing, so the command would always be skipped (fail-open).
+    with pytest.raises(ValueError):
+        check(repo, tmp_path, commands=[{**COMMANDS[0], 'paths': ['!web/*']}], run=True)
+
+
 def test_in_progress_git_operation(repo, tmp_path):
     (repo / '.git' / 'CHERRY_PICK_HEAD').write_text('fixture\n')
     assert 'Git operation in progress' in check(repo, tmp_path, commands=[])['issues']
@@ -346,3 +352,72 @@ def test_cli_fresh_validation_flag(repo, tmp_path):
     assert cli()['validation_run'] == 'reused'
     assert cli('--fresh-validation')['validation_run'] == 'executed'
     assert executions(counter) == 2
+
+
+# --- Documentation edits and path-filtered commands (2026-12-16) ---
+
+def test_documentation_edit_keeps_passing_evidence_but_needs_reconciliation(repo, tmp_path):
+    counter, commands = counting_commands(tmp_path)
+    (repo / 'app.py').write_text('print(1)\n')
+    assert check(repo, tmp_path, commands=commands, run=True)['validation_run'] == 'executed'
+    stale = reconcile(repo)
+    (repo / 'CHANGELOG.md').write_text('Validation passes.\n')  # e.g. recording results afterwards
+    blocked = check(repo, tmp_path, stale, commands=commands, run=True)
+    assert blocked['validation_run'] == 'blocked'
+    assert 'documentation reconciliation missing or stale' in blocked['issues']
+    again = check(repo, tmp_path, commands=commands, run=True)
+    assert (again['status'], again['validation_run']) == ('PASS', 'reused')
+    assert executions(counter) == 1
+
+
+def test_code_edit_after_documentation_edit_is_rerun(repo, tmp_path):
+    counter, commands = counting_commands(tmp_path)
+    (repo / 'app.py').write_text('print(1)\n')
+    check(repo, tmp_path, commands=commands, run=True)
+    (repo / 'CHANGELOG.md').write_text('Validation passes.\n')
+    (repo / 'app.py').write_text('print(2)\n')
+    again = check(repo, tmp_path, commands=commands, run=True)
+    assert (again['validation_run'], again['validation_run_reason']) == ('executed', 'repository changed since the stored run')
+    assert executions(counter) == 2
+
+
+def test_documentation_selected_by_a_command_is_rerun(repo, tmp_path):
+    counter, commands = counting_commands(tmp_path)
+    commands = [{**commands[0], 'paths': ['*.md', '*.py']}]  # e.g. a Markdown linter
+    (repo / 'app.py').write_text('print(1)\n')
+    check(repo, tmp_path, commands=commands, run=True)
+    (repo / 'CHANGELOG.md').write_text('Changed\n')
+    assert check(repo, tmp_path, commands=commands, run=True)['validation_run'] == 'executed'
+    assert executions(counter) == 2
+
+
+def test_staged_documentation_edit_keeps_evidence(repo, tmp_path):
+    counter, commands = counting_commands(tmp_path)
+    (repo / 'app.py').write_text('print(1)\n')
+    check(repo, tmp_path, commands=commands, run=True)
+    (repo / 'NOTES.md').write_text('notes\n')
+    subprocess.run(['git', '-C', str(repo), 'add', 'NOTES.md'], check=True)
+    assert check(repo, tmp_path, commands=commands, run=True)['validation_run'] == 'reused'
+    assert executions(counter) == 1
+
+
+def test_text_files_are_executable(repo, tmp_path):
+    (repo / 'requirements.txt').write_text('fixture-package==1.0\n')
+    assert 'declare applicable validation commands or explain non-executable changes' in check(
+        repo, tmp_path, commands=[])['issues']
+
+
+def test_excluded_paths_skip_command(repo, tmp_path):
+    counter, commands = counting_commands(tmp_path)
+    commands = [{**commands[0], 'paths': ['*', '!web/*', '!*.md']}]  # backend-only command
+    (repo / 'web').mkdir()
+    (repo / 'web' / 'page.tsx').write_text('export {}\n')
+    result = check(repo, tmp_path, commands=commands, run=True)
+    assert result['status'] == 'PASS'
+    assert [(c['status'], c['detail']) for c in result['validation']['commands']] == [
+        ('SKIPPED', 'no changed file matches its paths filter')]
+    assert executions(counter) == 0
+    (repo / 'app.py').write_text('print(1)\n')
+    result = check(repo, tmp_path, commands=commands, run=True)
+    assert [c['status'] for c in result['validation']['commands']] == ['PASS']
+    assert executions(counter) == 1

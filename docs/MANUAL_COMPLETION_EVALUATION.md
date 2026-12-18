@@ -91,3 +91,52 @@ Remaining limits: agents still choose the commands (recorded in
 `validation_scope`) and invocation stays instructional. Reuse can't see changes
 outside Git and the environment (dependency installs into ignored directories,
 tool upgrades); the one-hour window and `--fresh-validation` cover them.
+
+## 2026-12-16 - Validation Fingerprint And Path Exclusions
+
+Architecture: ADR 0003 addendum (2026-12-16). Usage: `scripts/manual/README.md`.
+
+New automated coverage (9 cases):
+
+| Case | Result |
+| --- | --- |
+| Changelog edited after a passing run | reconciliation `blocked` until refreshed, then `reused`; command ran once |
+| Code edited after a documentation edit | `executed` again |
+| Documentation selected by a command's `paths` (e.g. a Markdown linter) edited | `executed` again |
+| Staged documentation edit after a passing run | `reused` |
+| `requirements.txt`-only change without commands | NEEDS_ATTENTION (executable) |
+| `["*", "!web/*", "!*.md"]` with only a `web/` change | command recorded SKIPPED, not run; runs after a backend change |
+| `path_selected` exclusion semantics (Autobuild) | last match decides; unclassified paths stay selected |
+| Exclusion-only filter such as `["!web/*"]` (manual and Autobuild schema) | rejected as an invalid spec (it would always skip) |
+
+Verification:
+
+- `autobuild/.venv/bin/python -m pytest scripts/tests autobuild/tests -q`: 494-495
+  of 496 passed in each of three full runs (once directly, twice through this
+  check). Every failure was a different run-state test failing with `updated_at:
+  earlier than started_at`, with recorded timestamps about 3 s apart in reverse
+  (`test_review_loop.py` resume tests, `test_browser.py` resume, `test_rollover.py`
+  blocked rollover). The machine's wall clock steps backwards (a 2.4 s step caught
+  in a 20 s probe; WSL/Hyper-V time sync), and an unmodified `HEAD` export fails the
+  same way (`test_resume_tampering_refused[attempts]`). Each failing test passes on
+  its own. The check therefore reports NEEDS_ATTENTION for this environment issue,
+  not for this change; `instruction-audit` passes.
+- 2026-12-17 follow-up (after a WSL restart): root cause confirmed. Hyper-V
+  TimeSync sets the guest to the Windows host's time while `systemd-timesyncd`
+  measures it ~2.48 s fast against NTP and steps it back at every 32 s poll; a
+  180 s probe saw 6 backward steps of 2.46 s. Run state stamps `started_at` and
+  `updated_at` from the wall clock (`run_store.utc_now`), so a step inside a run
+  trips `updated_at: earlier than started_at`. A second clock-sensitive case:
+  `test_cli_fresh_validation_flag` once got `executed` instead of `reused`; a loop of
+  that scenario reused evidence 2,265 times and reran once, with reason "outside the
+  3600s reuse window" at a step (negative evidence age), never "repository changed".
+  A paired run had the same failure class on the changed tree and on an unmodified
+  `HEAD` export (2 each). Every failure carries one of these two clock signatures;
+  no other failure occurred. The tests were not changed. Deterministic coverage of
+  this change (manual completion and path-filter tests) passes.
+- Applied to PickleBatch (`content-automation`) in the same task; see its changelog.
+
+Remaining limits: documentation is classified by suffix only (`.md`, `.rst`); a
+project whose code reads Markdown at runtime or in tests must select those files
+in a command's `paths`. A failure in one area still reruns every command whose
+filter selects the task's changed files.

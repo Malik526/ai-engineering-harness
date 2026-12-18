@@ -1,5 +1,33 @@
 # AI Engineering Harness — Changelog
 
+## 2026-12-16
+
+### Manual Development — Validation Fingerprint, Path Exclusions And Recorded Skips
+
+- `complete.py` keys validation evidence on a validation fingerprint: HEAD and
+  every changed file except documentation (`.md`, `.rst`) that no command's
+  `paths` filter selects. Editing documentation after a passing run now needs a
+  new snapshot and reconciliation (the full fingerprint is unchanged there) but
+  reuses the validation evidence. Code edits still rerun. Older evidence without
+  the new field reruns.
+- Only `.md` and `.rst` count as documentation; `.txt` files such as
+  `requirements.txt` are now executable changes and need validation or an
+  explained exemption.
+- Validation `paths` filters accept gitignore-style `!` exclusions (last matching
+  pattern decides; plain patterns unchanged), in both Autobuild and manual runs,
+  so a project can run a suite for "everything except `web/` and docs" and keep
+  unclassified files validated. A filter must contain at least one selecting
+  pattern (the schema rejects exclusion-only filters, which would always skip).
+  Schema description and `RUNNER.md` updated.
+- Manual host validation records commands whose filter selects no changed file
+  as SKIPPED, as controller validation already did, instead of omitting them.
+- Docs: ADR 0003 addendum, manual completion evaluation (2026-12-16), policy
+  enforcement matrix, `scripts/manual/README.md`.
+- Validation: 9 new fixtures (7 manual completion, 2 Autobuild path filter) pass.
+  The full suite has 1-2 clock-sensitive failures per run on this machine, whose
+  wall clock steps back ~2.46 s every ~30 s; unmodified `HEAD` fails the same way
+  (see the evaluation).
+
 ## 2026-11-25
 
 ### Manual Development - One Final Validation Run With Evidence Reuse

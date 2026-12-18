@@ -69,9 +69,24 @@ def command_unavailable(spec: dict[str, Any], project_root: Path) -> Optional[st
     return None
 
 
+def path_selected(path: str, patterns: Sequence[str]) -> bool:
+    """Whether `patterns` select `path`: fnmatch, with gitignore-style `!` exclusions.
+
+    Patterns apply in order and the last one that matches decides, so
+    ["*", "!web/*"] selects every path outside web/. Without `!` patterns this is
+    the original rule: selected when any pattern matches.
+    """
+    selected = False
+    for pattern in patterns:
+        excluded = pattern.startswith("!")
+        if fnmatch.fnmatch(path, pattern[1:] if excluded else pattern):
+            selected = not excluded
+    return selected
+
+
 def _applies(spec: dict[str, Any], changed_files: Sequence[str]) -> bool:
     patterns = spec.get("paths")
-    return not patterns or any(fnmatch.fnmatch(path, pattern) for path in changed_files for pattern in patterns)
+    return not patterns or any(path_selected(path, patterns) for path in changed_files)
 
 
 def _approved_cwd(root: Path, relative: str) -> Path:
@@ -222,8 +237,18 @@ def run_validation(*, run_id: str, commands: Sequence[dict[str, Any]], project_r
     logs_dir = run_dir / logs_subdirectory
     logs_dir.mkdir(parents=True, exist_ok=True)
     if manual_host:
+        # Non-matching commands are recorded SKIPPED, as in controller validation, so the
+        # evidence shows which suites a path filter left out.
         results = [_run_host_compat(spec, index, project_root, worktree, run_dir, logs_dir)
-                   for index, spec in enumerate(commands, 1) if _applies(spec, changed_files)]
+                   if _applies(spec, changed_files) else
+                   {"name": spec["name"], "kind": spec["kind"], "argv": command_argv(spec, project_root, worktree)[0],
+                    "contract": "manual-host", "cwd": spec.get("cwd", "."), "required": spec.get("required", True),
+                    "network": "host", "sandbox": "manual-host",
+                    "environment": {"policy": "manual", "keys": [], "sha256": "0" * 64}, "exit_code": None, "status": "SKIPPED",
+                    "started_at": utc_now(), "finished_at": utc_now(), "duration_seconds": 0,
+                    "detail": "no changed file matches its paths filter", "stdout_path": "", "stderr_path": "",
+                    "stdout_summary": "", "stderr_summary": ""}
+                   for index, spec in enumerate(commands, 1)]
         failed = tuple(r["name"] for r in results if r["required"] and r["status"] in _FAILING)
         document = {"schema_version": 2, "run_id": run_id, "producer": "manual", "commands": results,
                     "passed": not failed, "files": []}
